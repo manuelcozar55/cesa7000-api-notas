@@ -1,0 +1,6 @@
+# Lista blanca: al contexto de construcción solo llega lo que la imagen necesita
+# (nunca .git, node_modules, coverage, ficheros .env ni credenciales).
+*
+!package.json
+!pnpm-lock.yaml
+!src/
