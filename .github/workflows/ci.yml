@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Un push no debe cancelar un workflow_dispatch que esté publicando.
+  # La publicación manual va en otro grupo. cancel-in-progress lo decide el run
+  # que entra y solo afecta a su grupo: un push no puede cancelar un workflow_dispatch.
+  group: ${{ github.event_name == 'workflow_dispatch' && 'publicar' || 'ci' }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
