@@ -62,3 +62,6 @@ El código original no se ha modificado, y estos casos están fijados en los tes
 
 Si la regla académica fuera «aprobado solo con media exacta ≥ 5», habría que cambiar `src/notas.js` y estos tests. Es una decisión funcional, no una corrección de pruebas.
 
+## Integración y despliegue continuos
+
+Los pipelines de Jenkins y GitHub Actions se describen en [PIPELINES.md](PIPELINES.md).
