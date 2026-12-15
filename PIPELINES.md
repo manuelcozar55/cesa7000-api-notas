@@ -15,9 +15,9 @@ Ninguno de los dos contiene lógica propia de comprobación. Ambos llaman a los 
 | Instalación | `Instalación` | `pnpm/action-setup` v6.1.1 + `actions/setup-node` v7.2.0 (Node 24, caché pnpm) | Node 24 y la versión de pnpm fijada en `packageManager`. `pnpm install --frozen-lockfile` falla si `pnpm-lock.yaml` no corresponde a `package.json`. |
 | Tests | `Tests` | `Tests` | `pnpm test`: Jest con cobertura. Falla si falla un test **o** si la cobertura queda por debajo del `coverageThreshold` de `jest.config.js` (95 % sentencias, ramas y líneas; 85 % funciones). Es la única política de cobertura del proyecto. |
 | Calidad | `Calidad` | `Calidad` | `ci/calidad.sh`: `node --check` sobre todo el JavaScript de `src/`, `tests/` y `ci/`, y ESLint 10.17.0 (versión exacta, con `pnpm dlx`) con `eslint.config.mjs` y `--max-warnings 0`. Falla con cualquier error o aviso. |
-| Imagen | `Imagen Docker` | `Imagen Docker` | `docker build --pull` con el `Dockerfile` multietapa. |
-| Política y humo | `Política y humo del contenedor` | `Política y humo del contenedor` | `ci/humo-contenedor.sh`: verifica la política de despliegue y prueba la API real dentro del contenedor (ver abajo). |
-| Publicación | `Publicar en Docker Hub` | `Publicar en Docker Hub` | `ci/publicar.sh`: publica **la misma imagen probada** (por su ID, sin reconstruir) solo si se cumplen todas las condiciones de la sección «Publicación». |
+| Imagen | `Imagen Docker` | `Imagen Docker` | `"$DOCKER" build --pull` en Jenkins (parámetro `DOCKER`, por defecto `docker`) y `docker build --pull` en Actions, con el `Dockerfile` multietapa. |
+| Política y humo | `Política y humo del contenedor` | `Política y humo del contenedor` | `ci/humo-contenedor.sh`: verifica la política de despliegue y prueba la API real dentro del contenedor (ver abajo). Hereda `DOCKER` si está definido. |
+| Publicación | `Publicar en Docker Hub` o, solo con opt-in, `Publicar en Docker Hub (sesión del agente local)` | `Publicar en Docker Hub` | `ci/publicar.sh`: publica **la misma imagen probada** (por su ID, sin reconstruir) solo si se cumplen todas las condiciones de la sección «Publicación». Los dos stages de Jenkins son excluyentes. |
 
 Jenkins guarda `coverage/lcov.info` con `archiveArtifacts`; Actions lo sube con `actions/upload-artifact` v7.0.2.
 
@@ -47,7 +47,7 @@ Estos pipelines **no** ejecutan análisis de vulnerabilidades (por ejemplo Trivy
 - base fijada por digest y contexto mínimo;
 - usuario sin privilegios y ejecución de solo lectura, sin capacidades ni red, comprobadas en un arranque real;
 - instalación con lockfile congelado;
-- credenciales gestionadas y publicación restringida.
+- credenciales gestionadas por defecto, o una sesión de Docker ya iniciada solo con opt-in explícito, sin leerla ni cerrarla;
 
 ESLint solo aplica reglas de corrección (variables no definidas o sin usar, código inalcanzable, comparaciones erróneas, `case` sin `break`…) y de mantenibilidad (complejidad ciclomática ≤ 10, anidamiento ≤ 3, ≤ 4 parámetros, `===`, `const`, sin `var`). No incluye reglas ni plugins de seguridad. `pnpm dlx` fija la versión de ESLint, pero no sus dependencias transitivas, que no están en `pnpm-lock.yaml`.
 
@@ -57,34 +57,52 @@ Ninguno de estos controles detecta CVE en los paquetes de la imagen. Si se exige
 
 La imagen se publica como `<espacio>/cesa7000-api-notas:<commit de 12 caracteres>`. El espacio de nombres es configurable y debe ser **un único Docker ID**: entre 4 y 30 minúsculas o dígitos, sin `/`. Esa es la regla de Docker para los Docker ID; si se usa una organización con otro formato, hay que ajustar la validación. No se publica `latest`.
 
-Docker Hub permite mover una etiqueta existente, así que la etiqueta de commit no es inmutable por sí misma. `ci/publicar.sh` comprueba antes de publicar, con `docker manifest inspect`, si esa etiqueta ya existe, y en ese caso falla sin sobrescribirla. Si la comprobación no puede responder (error de red o de autenticación), también falla. La comprobación no es atómica: dos ejecuciones simultáneas del mismo commit podrían competir. Para reducir ese riesgo, Jenkins usa `disableConcurrentBuilds()` y Actions un grupo `concurrency` por rama.
+Docker Hub permite mover una etiqueta existente, así que la etiqueta de commit no es inmutable por sí misma. `ci/publicar.sh` comprueba antes de publicar, con `manifest inspect` del cliente elegido, si esa etiqueta ya existe, y en ese caso falla sin sobrescribirla. Si la comprobación no puede responder (error de red o de autenticación), también falla. La comprobación no es atómica: dos ejecuciones simultáneas del mismo commit podrían competir. Para reducir ese riesgo, Jenkins usa `disableConcurrentBuilds()` y Actions un grupo `concurrency` por rama.
 
 Solo se publica cuando se cumplen **todas** estas condiciones:
 
 | Condición | Jenkins | GitHub Actions |
 | --- | --- | --- |
-| Rama de confianza | `branch 'main'` (necesita un job **Multibranch Pipeline**; en un job Pipeline simple `BRANCH_NAME` no existe y la fase se omite) | `github.ref == 'refs/heads/main'` |
+| Rama de confianza | Credencial gestionada: `branch 'main'` (solo un job **Multibranch Pipeline**; en un job simple esa fase se omite). Sesión local: el apartado de más abajo. | `github.ref == 'refs/heads/main'` |
 | Activación explícita | parámetro `PUBLICAR=true` (por defecto `false`) | ejecución manual `workflow_dispatch` con `publicar: true` (por defecto `false`); ni un push ni una pull request publican |
 | Fases previas superadas | los stages se ejecutan en orden; un fallo omite los siguientes | los steps se ejecutan en orden; un fallo detiene el job |
-| Credenciales gestionadas | credencial *Username with password* con id `dockerhub` (usuario y token de acceso de Docker Hub) en el almacén de Jenkins, inyectada con `withCredentials` | secreto `DOCKERHUB_TOKEN` y variables `DOCKERHUB_USER` y `DOCKERHUB_NAMESPACE` del repositorio, visibles solo en el step de publicación |
+| Credenciales | `CREDENCIALES_DOCKER=jenkins-dockerhub` (primera opción y valor por defecto): credencial *Username with password* con id `dockerhub`, inyectada con `withCredentials`. La alternativa `sesion-agente-local` no es el defecto; ver abajo. | secreto `DOCKERHUB_TOKEN` y variables `DOCKERHUB_USER` y `DOCKERHUB_NAMESPACE` del repositorio, visibles solo en el step de publicación |
 | Espacio de nombres | parámetro `DOCKERHUB_NAMESPACE` | variable `DOCKERHUB_NAMESPACE` |
+| Cliente Docker | parámetro `DOCKER` (por defecto `docker`). En WSL sin integración de Docker Desktop: `docker.exe`. | `docker` del runner |
 
 `ci/publicar.sh IMAGEN ESPACIO COMMIT12` valida primero, **antes de cualquier llamada a `docker`**:
 
 - el número de argumentos;
 - el espacio de nombres (no vacío, un único Docker ID);
 - la etiqueta (exactamente 12 caracteres hexadecimales);
-- que `DOCKERHUB_USER` y `DOCKERHUB_TOKEN` no estén vacíos.
+- el modo de autenticación.
 
-Después inicia sesión con `--password-stdin` en un `DOCKER_CONFIG` temporal que se borra al terminar, comprueba que la etiqueta no exista, etiqueta el ID de la imagen probada, lo publica y muestra el digest. El repositorio de destino siempre es `<espacio>/cesa7000-api-notas`.
+El modo por defecto (`PUBLICAR_SESION_AGENTE` ausente o `0`) exige `DOCKERHUB_USER` y `DOCKERHUB_TOKEN` no vacíos. Rechaza un cliente cuyo nombre termina en `.exe` (sin distinguir mayúsculas): un `docker.exe` de Windows invocado desde WSL no escribe su configuración en un `DOCKER_CONFIG` de Linux, así que el `login` y el `logout` tocarían la sesión del usuario. Con un cliente que sí aísla `DOCKER_CONFIG`, inicia sesión con `--password-stdin` en un directorio temporal, publica y hace `logout` al terminar. Ese directorio se borra.
+
+`PUBLICAR_SESION_AGENTE=1` no lee `DOCKERHUB_USER` ni `DOCKERHUB_TOKEN`, no hace `login` ni `logout`, y solo acepta el espacio `manuelcozar55`. Usa la sesión que el cliente Docker ya tenga iniciada.
+
+Después, en los dos modos, comprueba con `manifest inspect` que la etiqueta no exista, etiqueta el ID de la imagen probada, lo publica y muestra el digest. Si la etiqueta ya existe, o si la comprobación no puede responder, falla sin sobrescribir. El repositorio de destino siempre es `<espacio>/cesa7000-api-notas`.
 
 ### Puesta en marcha
 
 1. **Docker Hub**: crea el repositorio `cesa7000-api-notas` en tu espacio de nombres y un *Personal access token* con permiso de lectura y escritura.
-2. **Jenkins**: agente con Node 24 (con Corepack), Git y cliente Docker con acceso a un daemon. Crea la credencial `dockerhub` y un job *Multibranch Pipeline* sobre el repositorio de GitHub. Para publicar, lanza un build de `main` con `PUBLICAR=true` y `DOCKERHUB_NAMESPACE=<espacio>`.
+2. **Jenkins**: agente con Node 24 (con Corepack), Git y cliente Docker con acceso a un daemon. Crea la credencial `dockerhub` y un job *Multibranch Pipeline* sobre el repositorio de GitHub. Para publicar con esa credencial, lanza un build de `main` con `PUBLICAR=true`, `CREDENCIALES_DOCKER=jenkins-dockerhub` (el valor por defecto) y `DOCKERHUB_NAMESPACE=<espacio>`. No hace falta cambiar `DOCKER` si el agente tiene un cliente Linux llamado `docker`.
 3. **GitHub**: en *Settings → Secrets and variables → Actions* crea el secreto `DOCKERHUB_TOKEN` y las variables `DOCKERHUB_USER` y `DOCKERHUB_NAMESPACE`. Para publicar: *Actions → CI API de notas → Run workflow* sobre `main` con «publicar» marcado.
 
 Nunca escribas el token en el código, en los parámetros de un build ni en los logs.
+
+### Sesión de Docker Desktop ya iniciada (solo Jenkins, opt-in)
+
+Por defecto no se usa. Hace falta `PUBLICAR=true` y `CREDENCIALES_DOCKER=sesion-agente-local`. En ese caso el stage de la credencial gestionada no corre.
+
+Solo publica si además se cumple una de estas dos condiciones de rama:
+
+- Multibranch Pipeline: `BRANCH_NAME` es `main`.
+- Job Pipeline simple, con `BRANCH_NAME` ausente o vacío: el commit del checkout es `refs/remotes/origin/main`. Si el checkout no trajo esa referencia, o el commit no coincide, falla y no publica.
+
+El espacio efectivo es `manuelcozar55`. Si `DOCKERHUB_NAMESPACE` está vacío, el stage usa ese valor; si trae otro Docker ID, `ci/publicar.sh` rechaza la publicación.
+
+`DOCKER` elige el cliente (por defecto `docker`). En WSL sin la integración de Docker Desktop el cliente que habla con el daemon es `docker.exe`; hay que indicarlo en el parámetro. Ese cliente solo vale en este modo. El stage borra `DOCKERHUB_USER` y `DOCKERHUB_TOKEN` del entorno antes de llamar al script, y el script no hace `login` ni `logout`. Quien lance el build tiene que haber iniciado sesión antes en ese cliente y acepta que el push use esa sesión. `PUBLICAR` sigue en `false`: ni Jenkins ni Actions publican solos.
 
 ## Etiqueta de la imagen durante la ejecución
 
@@ -97,7 +115,7 @@ El parámetro `MODO` vale `scm` por defecto. `MODO=instantanea-local` existe ún
 
 - se copia una instantánea de solo lectura (`INSTANTANEA`, por defecto `/entrada/notas`) en lugar de hacer `checkout scm`;
 - Instalación, Tests y Calidad se ejecutan de verdad;
-- `Checkout`, `Imagen Docker`, `Política y humo del contenedor` y `Publicar en Docker Hub` aparecen como *skipped due to when conditional*, y `post` lo repite por escrito: esas fases **no se ejecutaron**, no se superaron.
+- `Checkout`, `Imagen Docker`, `Política y humo del contenedor` y las dos fases de publicación aparecen como *skipped due to when conditional*, y `post` lo repite por escrito: esas fases **no se ejecutaron**, no se superaron.
 
 La imagen, la política y la prueba de humo se validaron aparte, con el mismo script `ci/humo-contenedor.sh` sobre Docker local.
 
