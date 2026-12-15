@@ -1,0 +1,77 @@
+# Equivalente en GitHub Actions del Jenkinsfile (mismas fases y mismos scripts de ci/). Guía: PIPELINES.md
+name: CI API de notas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: Publicar en Docker Hub la imagen probada (solo rama main)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  npm_config_update_notifier: 'false'
+  IMAGEN: cesa7000-api-notas:ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: pnpm (versión de packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Instalación
+        run: |
+          node --version && pnpm --version
+          pnpm install --frozen-lockfile
+
+      - name: Tests (con umbral de cobertura de jest.config.js)
+        run: pnpm test
+
+      - name: Calidad
+        run: sh ci/calidad.sh
+
+      - name: Cobertura (artefacto)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cobertura
+          path: coverage/lcov.info
+          if-no-files-found: ignore
+
+      - name: Imagen Docker
+        run: docker build --pull -t "$IMAGEN" .
+
+      - name: Política y humo del contenedor
+        run: sh ci/humo-contenedor.sh "$IMAGEN"
+
+      - name: Publicar en Docker Hub
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publicar
+        env:
+          DOCKERHUB_USER: ${{ vars.DOCKERHUB_USER }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+        run: sh ci/publicar.sh "$IMAGEN" "$DOCKERHUB_NAMESPACE" "${GITHUB_SHA::12}"
