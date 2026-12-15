@@ -1,0 +1,11 @@
+{
+  "name": "api-notas",
+  "version": "1.0.0",
+  "description": "API de notas para el trabajo de CESA7000",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "license": "ISC",
+  "type": "commonjs"
+}
