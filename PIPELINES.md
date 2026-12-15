@@ -66,7 +66,7 @@ Solo se publica cuando se cumplen **todas** estas condiciones:
 | Rama de confianza | Credencial gestionada: `branch 'main'` (solo un job **Multibranch Pipeline**; en un job simple esa fase se omite). Sesión local: el apartado de más abajo. | `github.ref == 'refs/heads/main'` |
 | Activación explícita | parámetro `PUBLICAR=true` (por defecto `false`) | ejecución manual `workflow_dispatch` con `publicar: true` (por defecto `false`); ni un push ni una pull request publican |
 | Fases previas superadas | los stages se ejecutan en orden; un fallo omite los siguientes | los steps se ejecutan en orden; un fallo detiene el job |
-| Credenciales | `CREDENCIALES_DOCKER=jenkins-dockerhub` (primera opción y valor por defecto): credencial *Username with password* con id `dockerhub`, inyectada con `withCredentials`. La alternativa `sesion-agente-local` no es el defecto; ver abajo. | secreto `DOCKERHUB_TOKEN` y variables `DOCKERHUB_USER` y `DOCKERHUB_NAMESPACE` del repositorio, visibles solo en el step de publicación |
+| Credenciales | `CREDENCIALES_DOCKER=jenkins-dockerhub` (primera opción y valor por defecto): credencial *Username with password* con id `dockerhub`, inyectada con `withCredentials`. La alternativa `sesion-agente-local` no es el valor por defecto; ver abajo. | secreto `DOCKERHUB_TOKEN` y variables `DOCKERHUB_USER` y `DOCKERHUB_NAMESPACE` del repositorio, visibles solo en el step de publicación |
 | Espacio de nombres | parámetro `DOCKERHUB_NAMESPACE` | variable `DOCKERHUB_NAMESPACE` |
 | Cliente Docker | parámetro `DOCKER` (por defecto `docker`). En WSL sin integración de Docker Desktop: `docker.exe`. | `docker` del runner |
 
