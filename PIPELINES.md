@@ -57,7 +57,7 @@ Ninguno de estos controles detecta CVE en los paquetes de la imagen. Si se exige
 
 La imagen se publica como `<espacio>/cesa7000-api-notas:<commit de 12 caracteres>`. El espacio de nombres es configurable y debe ser **un único Docker ID**: entre 4 y 30 minúsculas o dígitos, sin `/`. Esa es la regla de Docker para los Docker ID; si se usa una organización con otro formato, hay que ajustar la validación. No se publica `latest`.
 
-Docker Hub permite mover una etiqueta existente, así que la etiqueta de commit no es inmutable por sí misma. `ci/publicar.sh` comprueba antes de publicar, con `manifest inspect` del cliente elegido, si esa etiqueta ya existe, y en ese caso falla sin sobrescribirla. Si la comprobación no puede responder (error de red o de autenticación), también falla. La comprobación no es atómica: dos ejecuciones simultáneas del mismo commit podrían competir. Para reducir ese riesgo, Jenkins usa `disableConcurrentBuilds()` y Actions un grupo `concurrency` por rama.
+Docker Hub permite mover una etiqueta existente, así que la etiqueta de commit no es inmutable por sí misma. `ci/publicar.sh` comprueba antes de publicar, con `manifest inspect` del cliente elegido, si esa etiqueta ya existe, y en ese caso falla sin sobrescribirla. Si la comprobación no puede responder (error de red o de autenticación), también falla. La comprobación no es atómica: dos ejecuciones simultáneas del mismo commit podrían competir. Para reducir ese riesgo, Jenkins usa `disableConcurrentBuilds()` y Actions un grupo `concurrency` por rama. Un `workflow_dispatch` no se cancela si entra otro evento en la misma rama: la publicación no debe cortarse a medias.
 
 Solo se publica cuando se cumplen **todas** estas condiciones:
 
@@ -95,10 +95,10 @@ Nunca escribas el token en el código, en los parámetros de un build ni en los 
 
 Por defecto no se usa. Hace falta `PUBLICAR=true` y `CREDENCIALES_DOCKER=sesion-agente-local`. En ese caso el stage de la credencial gestionada no corre.
 
-Solo publica si además se cumple una de estas dos condiciones de rama:
+Solo publica si la rama es main y el commit es el de `origin/main`:
 
-- Multibranch Pipeline: `BRANCH_NAME` es `main`.
-- Job Pipeline simple, con `BRANCH_NAME` ausente o vacío: el commit del checkout es `refs/remotes/origin/main`. Si el checkout no trajo esa referencia, o el commit no coincide, falla y no publica.
+- Multibranch Pipeline: `BRANCH_NAME` es `main`. En un job Pipeline simple, `BRANCH_NAME` está ausente o vacío. En otro caso el stage no corre.
+- En los dos casos el paso exige que `HEAD` sea `refs/remotes/origin/main`. Si el checkout no trajo esa referencia, o el commit no coincide, falla y no publica. El job tiene que traer esa referencia (el refspec por defecto de un Multibranch Pipeline lo hace).
 
 El espacio efectivo es `manuelcozar55`. Si `DOCKERHUB_NAMESPACE` está vacío, el stage usa ese valor; si trae otro Docker ID, `ci/publicar.sh` rechaza la publicación.
 

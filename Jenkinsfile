@@ -106,18 +106,17 @@ pipeline {
           expression { params.MODO == 'scm' }
           expression { params.PUBLICAR }
           expression { params.CREDENCIALES_DOCKER == 'sesion-agente-local' }
-          // Multibranch: solo main. Job Pipeline simple (BRANCH_NAME ausente o vacío): el paso comprueba que el commit es origin/main.
+          // Multibranch: solo main. Job Pipeline simple: BRANCH_NAME ausente o vacío.
+          // En los dos casos el paso exige que HEAD sea origin/main.
           expression { env.BRANCH_NAME == null || env.BRANCH_NAME == '' || env.BRANCH_NAME == 'main' }
         }
       }
       steps {
         sh '''
           commit=$(git rev-parse HEAD)
-          if [ -z "${BRANCH_NAME:-}" ]; then
-            main=$(git rev-parse --verify "refs/remotes/origin/main^{commit}") || { echo "FALLO: el checkout no trajo origin/main" >&2; exit 1; }
-            [ "$commit" = "$main" ] || { echo "FALLO: $commit no es origin/main ($main); no se publica" >&2; exit 1; }
-            echo "OK rama: $commit es origin/main"
-          fi
+          main=$(git rev-parse --verify "refs/remotes/origin/main^{commit}") || { echo "FALLO: el checkout no trajo origin/main" >&2; exit 1; }
+          [ "$commit" = "$main" ] || { echo "FALLO: $commit no es origin/main ($main); no se publica" >&2; exit 1; }
+          echo "OK rama: $commit es origin/main"
           # No leer ni cerrar credenciales: la única autenticación es la sesión ya iniciada del cliente.
           unset DOCKERHUB_USER DOCKERHUB_TOKEN
           PUBLICAR_SESION_AGENTE=1 sh ci/publicar.sh "$IMAGEN" "${DOCKERHUB_NAMESPACE:-manuelcozar55}" "$(printf '%s' "$commit" | cut -c1-12)"
